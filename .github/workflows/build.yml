@@ -1,0 +1,61 @@
+name: Build APK
+on:
+  push:
+    paths: ['**.zip']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+
+      - name: Unzip project
+        shell: bash
+        run: |
+          shopt -s nullglob
+          zips=(*.zip)
+          if [ ${#zips[@]} -ne 1 ]; then
+            echo "Error: the repository must contain exactly one zip file, found ${#zips[@]}"; exit 1
+          fi
+          unzip -q "${zips[0]}" -d work
+          settings=$(find work -name 'settings.gradle*' | head -n 1)
+          if [ -z "$settings" ]; then echo "Error: no Android project inside the zip"; exit 1; fi
+          echo "PROJECT=$(dirname "$settings")" >> "$GITHUB_ENV"
+
+      - name: Build
+        id: build
+        continue-on-error: true
+        shell: bash
+        run: |
+          gradle -p "$PROJECT" assembleDebug --continue --stacktrace 2>&1 | tee build.log
+
+      - name: Show all errors
+        if: always()
+        run: |
+          {
+            echo '## Errors'
+            echo '```'
+            grep -nE 'error:|^e: |ERROR:|Error:|FAILED|What went wrong' build.log || echo 'No errors found'
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        if: steps.build.outcome == 'success'
+        with:
+          name: AliSalehAzkar-apk
+          path: work/**/build/outputs/apk/debug/*.apk
+
+      - name: Fail if build failed
+        if: steps.build.outcome == 'failure'
+        run: exit 1
